@@ -1,6 +1,6 @@
 ---
 name: swarm
-description: 显式调用 /swarm 或 $swarm 时，在支持的 Codex 宿主中展示实时共享消息板，组织原生子代理分区开发、调查和独立核验。支持 board、status、resume、history、@成员、stop。讨论或引用示例不启动。
+description: 显式调用 $swarm-panel:swarm、/swarm 或 $swarm 时，在支持的 Codex 宿主中展示实时共享消息板，组织原生子代理分区开发、调查和独立核验。支持 board、status、resume、history、@成员、stop。讨论或引用示例不启动。
 ---
 
 # Swarm

@@ -39,9 +39,17 @@
 
 - assign $c api '核查接口'，可追加逗号分隔的上游名称。仅串行硬依赖用 deps，上游全部 done 后下游才能 run/review/done。上游返修时先逆序暂停受影响的下游为 wait 或 blocked。@check 不设硬依赖。
 - post $c root all say '开始分区核查'。root 只发 say。成员可发 wait、run、blocked、review、done、stop；say 不改状态。避免为每次工具调用发帖。
-- 委派时传脚本绝对路径、绑定后的看板 id（不要传控制 channel）、本人名和实际角色，附下面成员协议或让成员直接读本节。每个 shell 重设 $b、$c，示例 id 换成本人名。成员不能代管他人、开关看板或再派发。
+- 委派时传脚本绝对路径、绑定后的看板 id（不要传控制 channel）、本人名和实际角色，附下面成员协议或让成员直接读本节。若宿主需要逐条审批，每次只运行一个子命令，可直接引用带引号的脚本绝对路径。每个 shell 重设 $b、$c，示例 id 换成本人名。成员不能代管他人、开关看板或再派发。
 
 ## 成员协议
+
+示例为成员 api 加入已分配的看板。首次用主会话提供的看板 UUID 作为 $c，不能用尚未绑定的 current。join 仅传看板、任务名、角色，推理强度由主会话在 bind 或 profile 时登记。
+
+```powershell
+node $b join $c api worker
+node $b post $c api root run '核查接口'
+node $b read $c all 0
+```
 
 1. 在自己原生会话先 join $c id 实际角色，由进程 CODEX_THREAD_ID 绑定。处理返回的 messages 后 ack，再 post $c id root run '已接手事项'。缺 ID 时只走原生通信；不能发帖由主会话如实代报。分派档位由主会话登记，未登记时仅显示角色，点击成员可打开已绑定会话，若跳回主对话则从子代理活动进入。
 2. 开工、阶段交接、提交前 read $c all 上次序号，首次 0，后续只看增量。重要结论 post $c id all review '证据摘要'。有疑点直接 post $c id 对方 say '问题和定位'。定向消息进入收件箱，读到后处理、回复并 ack $c id 最高定向序号，包括从 read 或 join 看到的消息。需原生转达而对方未回应时 post $c id root say '请转达 @对方 处理 #序号'。收到返修先 run，修完再 review；仅答疑用 say。

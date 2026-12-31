@@ -6,4 +6,4 @@
 
 UI 测试需要本机 Chrome 和可解析的 Playwright。可在开发副本中运行 `npm install --no-save --package-lock=false playwright`，然后运行 `npm run test:ui`。测试以临时浏览器配置验证实时消息、回放、历史切换与 5,000 条消息分页，使用模拟 MCP 宿主。
 
-改动角色或恢复逻辑时，请覆盖自定义角色、重复绑定、已停止成员和旧轮次。发布时同步 package.json、插件清单和 panel.mjs 的版本。
+改动角色或恢复逻辑时，请覆盖自定义角色、重复绑定、已停止成员和旧轮次。发布时同步 package.json、插件清单、.mcp.json 兼容路径和 panel.mjs 的版本。

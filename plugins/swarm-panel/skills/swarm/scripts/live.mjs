@@ -443,10 +443,16 @@ async function main([action,key,...args]){
   if(['wait','watch','ack','join'].includes(action)){
     const thread=localThread()
     assert(thread,'当前进程未获得原生 CODEX_THREAD_ID')
-    assert(args.length>=1,action==='watch'?'请传入成员名、起始序号和等待毫秒数':'请传入成员名和角色、序号或等待毫秒数')
+    const usage={
+      join:'join <board> <member> <role>，不要追加推理强度或线程 ID',
+      ack:'ack <board> <member> <seq>',
+      wait:'wait <board> <member> [milliseconds]',
+      watch:'watch <board> <member> [after] [milliseconds]'
+    }[action]
+    assert(args.length>=1,usage)
     if(action==='wait'){args[1]??='120000';timeout=306000}
     if(action==='watch'){args[1]??='0';args[2]??='120000';timeout=306000}
-    assert(args.length===(action==='watch'?3:2),action==='watch'?'请传入成员名、起始序号和等待毫秒数':'请传入成员名和角色、序号或等待毫秒数')
+    assert(args.length===(action==='watch'?3:2),usage)
     args.push(thread)
   }
   const {ok,data}=await postControl(Number(match[1]),'/'+match[2],[action,...args,caller||''],timeout)

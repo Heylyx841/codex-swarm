@@ -39,6 +39,7 @@ try{
  assert.throws(()=>run(api,'close','current','x'),/主会话/)
  assert.throws(()=>run(api,'post','current','check','all','say','x'),/对应/)
  assert.throws(()=>cmd('profile','api','worker','low'),/档位/)
+ assert.throws(()=>run(api,'join','current','api','worker','auto'),/join <board> <member> <role>/)
  assert.equal(run(api,'join','current','api','worker').profile,'worker · high')
  cmd('post','root','api','say','一号消息')
  const p=run(api,'wait','current','api','200')

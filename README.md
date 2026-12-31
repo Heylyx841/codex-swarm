@@ -12,7 +12,7 @@
 
 ## 安装
 
-需要 Node.js 24+（`node` 在 PATH 中）及支持插件和原生子代理的 Codex。先用 `node -v` 和 `codex plugin --help` 检查。运行时只使用 Node 内置模块。
+需要 Git、Node.js 24+（`node` 在 PATH 中）及支持插件和原生子代理的 Codex。先用 `git --version`、`node -v` 和 `codex plugin --help` 检查。插件运行时只使用 Node 内置模块。实际分派需要可用的 Codex 登录或模型提供方，可能消耗额度。
 
 ```sh
 codex plugin marketplace add Heylyx841/codex-swarm --ref main
@@ -20,17 +20,19 @@ codex plugin add swarm-panel@codex-swarm
 codex plugin list -m codex-swarm --json
 ```
 
-确认列表中出现已启用的 `swarm-panel`，重新打开 Codex 会话。插件自带 Skill 和 MCP 面板。若已有同名独立 Skill，先核对加载来源，避免混用两个版本。
+确认 `swarm-panel` 的 `installed` 和 `enabled` 都是 `true`，再新建 Codex 会话。插件自带 Skill 和 MCP 面板。若已有同名独立 Skill，先核对加载来源，避免混用两个版本。
 
 ## 第一次使用
 
-在可读的项目中显式调用技能。可以从技能菜单选择 Swarm，也可输入以下示例。宿主不识别自定义斜杠命令时用 `$swarm`。
+在项目里输入 `$`，从技能菜单中选择 **Swarm**（本插件的完整名称为 `swarm-panel:swarm`），再输入任务。支持完整名称的客户端可使用下面的示例。
 
 ```text
-$swarm 只读检查这个项目。请一名成员定位启动入口，另一名独立核对 README 的运行步骤。给出文件路径与行号，不改文件。
+$swarm-panel:swarm 只读检查这个项目。请一名成员定位启动入口，另一名独立核对 README 的运行步骤。给出文件路径与行号，不改文件。
 ```
 
-主会话先判断能否并行，再分配任务。看板显示成员、依赖与消息。宿主缺少内嵌面板时可用回环浏览器页面。若任务很小或子代理不可用，主会话会说明原因并串行处理。
+下表用 `/swarm` 作为简写。它不是所有客户端内置的斜杠命令。若没有匹配项，请从菜单选中同一技能，再输入 `status` 等参数。
+
+主会话先判断能否并行，再分配任务。看板显示成员、依赖与消息。第一次运行时，检查是否有两名成员、消息和收尾结果。宿主缺少内嵌面板时可用 `board web` 打开回环浏览器页面。插件启用状态本身不能证明 MCP 已正常启动。若任务很小或子代理不可用，主会话会说明原因并串行处理。
 
 | 在原会话输入 | 效果 |
 | --- | --- |

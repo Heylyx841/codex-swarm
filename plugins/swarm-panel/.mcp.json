@@ -2,8 +2,15 @@
   "mcpServers": {
     "swarm-local": {
       "command": "node",
+      "env_vars": [
+        "CODEX_HOME",
+        "SWARM_DATA_DIR"
+      ],
       "args": [
-        "${PLUGIN_ROOT}/panel.mjs"
+        "--input-type=module",
+        "-e",
+        "import {join,isAbsolute} from 'node:path';import {homedir} from 'node:os';import {pathToFileURL} from 'node:url';const home=process.env.CODEX_HOME||join(homedir(),'.codex');const root=isAbsolute(process.argv[1])?process.argv[1]:join(home,'plugins','cache','codex-swarm','swarm-panel','1.4.1');if(!isAbsolute(root))throw Error('Use an absolute CODEX_HOME');await import(pathToFileURL(join(root,'panel.mjs')))",
+        "${PLUGIN_ROOT}"
       ]
     }
   }

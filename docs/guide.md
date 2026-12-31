@@ -10,7 +10,14 @@ codex plugin add swarm-panel@codex-swarm
 codex plugin list -m codex-swarm --json
 ```
 
-市场清单位于 `.agents/plugins/marketplace.json`，指向 `plugins/swarm-panel`。该目录包含插件清单、MCP 入口 `panel.mjs` 和 `skills/swarm`。宿主会在启动时展开 `${PLUGIN_ROOT}`，请保留目录结构。修改开发副本后，先确认宿主加载的是哪个缓存版本。
+市场清单位于 `.agents/plugins/marketplace.json`，指向 `plugins/swarm-panel`。该目录包含插件清单、MCP 入口 `panel.mjs` 和 `skills/swarm`。支持路径展开的宿主使用 `${PLUGIN_ROOT}`。若该变量被原样传入，插件会在 `CODEX_HOME`（默认 `~/.codex`）的 `plugins/cache/codex-swarm/swarm-panel/版本号/` 下查找脚本。请保留市场名称和目录结构。修改开发副本后，先确认宿主加载的是哪个缓存版本。
+
+## 验证安装
+
+1. 在终端运行 `codex login status` 检查登录状态。需要登录时使用宿主提供的登录方式。列出已安装插件不需要一次成功的模型调用。
+2. 在新会话中输入 `$` 并选择本插件的 Swarm。若同时有独立技能，核对插件名 `swarm-panel` 和技能标识 `swarm-panel:swarm`。只输入普通文本可能不会选中技能。
+3. 使用 README 的只读例子。允许读取目标项目、插件内的说明和脚本，以及在专用数据目录写入看板记录。若策略阻止执行，检查具体被拒的操作，无需放开整个用户目录。
+4. 在原会话选中技能后输入 `status` 和 `board`。确认看到刚才的任务和实际成员。命令行或无 MCP Apps 界面的客户端可以改用 `board web`。
 
 ## 自定义分工
 
@@ -33,6 +40,7 @@ codex plugin list -m codex-swarm --json
 | 现象 | 检查方法 |
 | --- | --- |
 | 找不到技能 | 检查插件是否启用，重开会话并从技能菜单选择。已有独立安装时确认当前 Skill 的来源。 |
+| MCP 握手时连接关闭 | 检查插件版本。1.4.0 在部分宿主上会把路径变量当作普通文件名，请使用 1.4.1 或更高版本。确认宿主能找到 Node，并能读取对应插件缓存。 |
 | 面板空白 | 先在同一会话启动团队。确认宿主提供线程标识，终端可用 `CODEX_THREAD_ID`，并且两个进程的数据目录一致。不要伪造标识。 |
 | 找不到 node 或 node:sqlite | 在宿主能访问的 PATH 中核对 Node 版本，重新启动宿主。 |
 | 无内嵌面板 | 尝试 `/swarm board web`。不要把本机链接发到公开渠道。回环服务也不可用时，使用原生通信或经授权的[文件看板](../plugins/swarm-panel/skills/swarm/references/board.md)。 |

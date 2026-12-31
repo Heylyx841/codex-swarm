@@ -5,7 +5,7 @@ import * as store from './skills/swarm/scripts/store.mjs'
 const uri='ui://swarm/panel.html'
 const resource={name:'Swarm',uri,mimeType:'text/html;profile=mcp-app'}
 const capabilities={resources:{},tools:{},extensions:{'io.modelcontextprotocol/ui':{mimeTypes:[resource.mimeType]}}}
-const serverInfo={name:'swarm-local',version:'1.4.0',title:'Swarm'}
+const serverInfo={name:'swarm-local',version:'1.4.1',title:'Swarm'}
 const id={type:'string',format:'uuid',description:'Exact board id returned by the local Swarm start or open command in this conversation.'}
 const tool=(name,description,props,meta)=>({name,title:'Swarm',description,inputSchema:{type:'object',properties:props,additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},_meta:meta})
 const tools=[
