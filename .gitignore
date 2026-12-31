@@ -1,0 +1,17 @@
+.memory-bank/
+.vscode/
+.env
+.env.*
+*.pem
+*.key
+*.db*
+*.sqlite*
+*.log
+node_modules/
+coverage/
+test-results/
+playwright-report/
+data/
+backups/
+.DS_Store
+Thumbs.db

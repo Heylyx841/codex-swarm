@@ -1,0 +1,5 @@
+interface:
+  display_name: "Swarm"
+  short_description: "分区并行开发与检索，跟踪成员进度，由独立代理核验、主会话验收"
+policy:
+  allow_implicit_invocation: false

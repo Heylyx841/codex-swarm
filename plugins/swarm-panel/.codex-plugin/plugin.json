@@ -1,0 +1,24 @@
+{
+  "name": "swarm-panel",
+  "version": "1.4.0",
+  "description": "原生会话的 Swarm 看板、成员与通信回放。",
+  "author": {
+    "name": "Codex Swarm contributors"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Swarm",
+    "shortDescription": "打开当前会话的协作看板",
+    "longDescription": "使用本地 SQLite 保存每轮协作进度，用当前会话续接原团队。",
+    "developerName": "Codex Swarm contributors",
+    "category": "Productivity",
+    "capabilities": [
+      "Read"
+    ],
+    "brandColor": "#087968",
+    "defaultPrompt": [
+      "打开当前会话的 Swarm 看板"
+    ]
+  }
+}

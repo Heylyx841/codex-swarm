@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "swarm-local": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/panel.mjs"
+      ]
+    }
+  }
+}
