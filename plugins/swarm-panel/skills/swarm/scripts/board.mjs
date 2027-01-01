@@ -14,7 +14,34 @@ const digest = data => createHash('sha256').update(data).digest('hex')
 const safeId = /^[a-z][a-z0-9_]{0,31}$/
 const template = readFileSync(new URL('../assets/board.html',import.meta.url),'utf8')
 
-function apply(board,event) {
+const legacy=template.slice(0,template.indexOf('<!--SWARM/2-->'))
+function encode(value,previous=''){
+  const json=JSON.stringify(value).replaceAll('<','\\u003c')
+  const hash=digest(previous+'\n'+json)
+  return {line:'<script type="application/json" data-hash="'+hash+'">'+json+'</script>\n',hash}
+}
+function readLog(raw){
+  const lines=raw.slice(template.length).split('\n')
+  assert(lines.pop()===''&&lines.length,'写入中断')
+  let board,hash=''
+  for(const line of lines){
+    const match=/^<script type="application\/json" data-hash="[a-f0-9]{64}">(.*)<\/script>$/s.exec(line)
+    assert(match,'格式不符或写入中断')
+    const value=JSON.parse(match[1]),record=encode(value,hash)
+    assert(record.line===line+'\n','看板发生外部变化')
+    hash=record.hash
+    if(!board){
+      assert(valid(value.title),'无效标题')
+      board={title:value.title,members:{},events:[],closed:false}
+    }else{
+      assert(!value.title&&Number.isSafeInteger(value.at)&&(value.state!=='close'||value.id==='root'),'无效事件')
+      apply(board,value)
+    }
+  }
+  return {board,raw,hash}
+}
+
+function apply(board,event,legacyRead=false) {
   const {id,state,note,deps=[]} = event
   assert(!board.closed,'本轮已关闭')
   assert(valid(note),'请填写不超过 300 字的单行摘要')
@@ -29,6 +56,7 @@ function apply(board,event) {
     assert(!old || !deps.length,'只在首次登记时指明依赖')
     const needs = old?.deps ?? deps
     assert(needs.every(d=>Object.hasOwn(board.members,d) && d!==id),'先登记上游任务')
+    if(!old&&!legacyRead)assert(needs.every(d=>board.members[d].state!=='stop'),'上游已停止，请更换依赖')
     if (['run','review','done'].includes(state))
       assert(needs.every(d=>board.members[d].state==='done'),'依赖尚未完成')
     if (old?.state==='done' && state!=='done')
@@ -54,19 +82,23 @@ function read(path) {
   const st=lstatSync(path)
   assert(st.isFile() && st.nlink===1 && !st.isSymbolicLink() && st.size<16*1024*1024,'文件类型或大小异常')
   const raw=readFileSync(path,'utf8')
-  assert(raw.startsWith(template) && raw.endsWith('-->\n'),'格式不符或写入中断')
-  const chunks=raw.slice(template.length).split(/<!--SWARM\/1:([A-Za-z0-9+/=]+)-->\n/)
+  if(raw.startsWith(template))return readLog(raw)
+  assert(raw.startsWith(legacy) && raw.endsWith('-->\n'),'格式不符或写入中断')
+  const chunks=raw.slice(legacy.length).split(/<!--SWARM\/1:([A-Za-z0-9+/=]+)-->\n/)
   const last=JSON.parse(Buffer.from(chunks.at(-2),'base64').toString('utf8'))
   const board={title:last.title,members:{},events:[],closed:false}
   assert(valid(board.title),'无效标题')
   // Rebuild from validated events. Refuse files changed outside the coordinator.
-  let expected=template+render(board)
+  let expected=legacy+render(board)
   for(const event of last.events){
     assert(event.state!=='close'||event.id==='root')
-    apply(board,event)
+    apply(board,event,true)
     expected+=render(board)
   }
-  assert(digest(raw)===digest(expected),'看板发生外部变化，请保留原文件并改用聊天看板')
+  // Legacy files included locale-dependent display times in each snapshot.
+  // Compare canonical timestamps in the embedded events and all non-time markup.
+  const canonical=s=>s.replace(/<time>(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d<\/time>/g,'<time></time>')
+  assert(digest(canonical(raw))===digest(canonical(expected)),'看板发生外部变化，请保留原文件并改用聊天看板')
   return {board,raw}
 }
 
@@ -74,18 +106,18 @@ function run([action,arg,...args]){
   if(action==='new'){
     assert(valid(arg) && !args.length,'new "任务标题"')
     const path=resolve('swarm-'+randomUUID()+'.html')
-    writeFileSync(path,template+render({title:arg,members:{},events:[],closed:false}),{flag:'wx'})
+    writeFileSync(path,template+encode({title:arg}).line,{flag:'wx'})
     console.log(path)
     return
   }
   assert(['post','show','close'].includes(action) && arg,'使用 new、post、show 或 close')
   const path=resolve(arg)
-  const {board,raw}=read(path)
+  const {board,raw,hash}=read(path)
   if(action!=='show'){
     const [id,state,note,dependencies]=action==='close'?['root','close',...args]:args
     assert(action==='close'?args.length===1:args.length>=3 && args.length<=4 && state!=='close','参数错误')
     apply(board,{id,state,note,deps:dependencies?dependencies.split(','):[],at:Date.now()})
-    const chunk=render(board)
+    const chunk=hash?encode(board.events.at(-1),hash).line:render(board)
     assert(Buffer.byteLength(raw+chunk)<16*1024*1024,'看板过大，请改用聊天看板')
     assert(readFileSync(path,'utf8')===raw,'文件被并发更改')
     writeFileSync(path,chunk,{flag:'a'})

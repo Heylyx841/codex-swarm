@@ -30,3 +30,44 @@ addEventListener('DOMContentLoaded',()=>{
 })
 </script>
 <body>
+<!--SWARM/2-->
+<main><header></header><h1></h1><label></label><progress></progress><section></section><h2>事件记录</h2><ol></ol></main>
+<script>
+addEventListener('DOMContentLoaded',()=>{
+ const select=tag=>document.querySelector(tag)
+ function append(parent,tag,text){
+  const node=document.createElement(tag)
+  node.textContent=text;parent.append(node);return node
+ }
+ const labels={wait:'待开始',run:'进行中',review:'待复核',blocked:'受阻',stop:'已停止',done:'已完成',close:'已收尾'}
+ const members=new Map(),log=select('ol')
+ let closed=false
+ for(const record of document.querySelectorAll('script[type="application/json"]')){
+  const e=JSON.parse(record.textContent)
+  if(e.title){select('h1').textContent=e.title;continue}
+  if(e.state==='close')closed=true
+  else{
+   const old=members.get(e.id)
+   members.set(e.id,{...e,brief:old?.brief??e.note,deps:old?.deps??e.deps})
+  }
+  const row=document.createElement('li')
+  append(row,'time',new Date(e.at).toLocaleTimeString('zh-CN',{hour12:false}))
+  append(row,'strong','@'+e.id);append(row,'em',labels[e.state]);append(row,'span',e.note)
+  log.prepend(row)
+ }
+ let done=0
+ for(const m of members.values()){
+  const card=append(select('section'),'article',''),head=append(card,'div','')
+  card.className=m.state
+  append(head,'b','@'+m.id);append(head,'span',labels[m.state]);append(card,'p',m.brief)
+  if(m.note!==m.brief)append(card,'small',m.note)
+  if(m.deps.length)append(card,'footer','依赖　@'+m.deps.join(' · @'))
+  if(m.state==='done')done++
+ }
+ select('main').className=closed?'closed':'live'
+ select('header').textContent='SWARM　 /　'+(closed?'已收尾':'协调者更新 · 每 5 秒刷新')
+ select('label').textContent='已完成 '+done+' / '+members.size
+ select('progress').max=members.size||1;select('progress').value=done
+ if(!closed)setTimeout(()=>location.reload(),5000)
+})
+</script>

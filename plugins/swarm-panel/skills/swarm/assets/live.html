@@ -103,6 +103,7 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const boot=/*BOOT*/null
 const panel=!!boot?.panel
+const skill=boot?.skill||'$swarm-panel:swarm'
 const $=id=>document.getElementById(id)
 const feed=$('feed'),filter=$('filter'),q=$('q')
 const labels={wait:'待开始',run:'进行中',blocked:'受阻',review:'待复核',stop:'已停止',done:'已完成',say:'消息'}
@@ -148,7 +149,9 @@ function match(e){
 function post(e){
  const a=el('article'),r=el('div',null,'identity')
  r.append(who(e.from),el('span','→','time'),who(e.to),badge(e.state),el('span','#'+e.seq+' · '+new Date(e.at).toLocaleTimeString('zh-CN',{hour12:false}),'meta'))
- a.append(r,el('p',e.text));return a
+ a.append(r,el('p',e.text))
+ if(e.cancelled?.length)a.append(el('small','作废 '+e.cancelled.length+' 条未确认消息 · #'+e.cancelled.join('、#')))
+ return a
 }
 function person(m){
  const a=el('article'),r=el('div',null,'identity')
@@ -159,6 +162,7 @@ function person(m){
  a.append(r,el('p',m.brief))
  if(m.deps.length)a.append(el('small','依赖　@'+m.deps.join(' · @')))
  if(latest && latest.text!==m.brief)a.append(el('small',latest.text))
+ if(m.reported)a.append(el('small','协调者代报 · 尚非成员本人回执'))
  if(m.verify)a.append(el('small','重连待核对 · 保留上次记录'))
  if(m.pending)a.append(el('small',m.pending+' 条待确认'))
  if(m.profile||m.thread){
@@ -303,9 +307,8 @@ function receive(){
  refreshLabel()
  if(data.id!==loadedId){
   if(loadedId){
-   drafts.set(loadedId,{text:$('draft').value,to:$('to').value})
    pause();cursor=null;readTo=0;applied=-1;unread=0
-   $('draft').value=drafts.get(data.id)?.text||'';filter.value='';q.value=''
+   filter.value='';q.value=''
    follow=tab==='posts';feed.scrollTop=0
   }
   loadedId=data.id
@@ -333,8 +336,16 @@ $('newer').onclick=()=>movePage(1)
 feed.addEventListener('scroll',()=>{if(tab==='posts'&&follow&&feed.scrollTop+feed.clientHeight<feed.scrollHeight-24)following(false)})
 q.oninput=filter.onchange=()=>{unread=0;pageStart=0;render()}
 function notice(text){$('notice').hidden=false;$('notice').textContent=text}
-let index=[], memberView=false, pinned=false, switching=false, epoch=0
+let busy=false,index=[], memberView=false, pinned=false, switching=false, epoch=0
 const drafts=new Map()
+let draftKey='',draftRevision=0
+const contextKey=()=>[data.id,data.round||1,data.closed?'resume':'send'].join(':')
+$('draft').oninput=()=>draftRevision++
+$('to').onchange=()=>{draftRevision++;$('send').disabled=!$('to').value}
+function sameDraft(key,rev){return key===contextKey()&&draftKey===key&&draftRevision===rev}
+function canAct(){
+ return !switching&&!historical()&&!memberView&&draftKey===contextKey()
+}
 const historical=()=>index.length&&data.id!==index[0].id
 function updateIndex(meta){
  if(!Array.isArray(meta?.index))return
@@ -359,11 +370,23 @@ function historyBar(){
 function controls(){
  if(data.offline)return
  footer.hidden=false
- const old=$('to').dataset.board===data.id?$('to').value:drafts.get(data.id)?.to
- $('to').dataset.board=data.id||''
+ const key=contextKey(),changed=draftKey!==key
+ if(changed){
+  if(draftKey)drafts.set(draftKey,{text:$('draft').value,to:$('to').value})
+  const previous=$('draft').value
+  draftKey=key;draftRevision++
+  $('draft').value=drafts.get(key)?.text||''
+  if(previous)notice('看板或操作已变化，上一份草稿已单独保留。')
+ }
+ const old=changed?drafts.get(key)?.to:$('to').value
  const peers=data.members.filter(m=>m.state!=='stop').map(m=>m.id)
- $('to').replaceChildren(...peers.map(id=>new Option(id==='root'?'协调者':'@'+id,id)),new Option('@all','all'))
- if(peers.includes(old)||old==='all')$('to').value=old
+ const lost=old!==undefined&&!peers.includes(old)&&old!=='all'
+ const options=peers.map(id=>new Option(id==='root'?'协调者':'@'+id,id))
+ if(lost)options.unshift(new Option('重新选择收件人',''))
+ $('to').replaceChildren(...options,new Option('@all','all'))
+ if(old!==undefined)$('to').value=lost?'':old
+ if(lost&&old){draftRevision++;notice('原收件人已停止，发送前请重新选择收件人。')}
+ $('send').disabled=busy||!$('to').value
  const empty=!data.id
  $('refresh').hidden=!panel||!empty
  $('panelActions').hidden=!panel||empty
@@ -375,40 +398,55 @@ function controls(){
  $('resume').hidden=!panel||empty||!data.closed
  $('tip').textContent=empty?'在原对话中关联 Swarm':data.closed?(panel?'在原主会话续接。留空时只检查未完成项。':'回到原对话发送 /swarm resume 加后续任务。'):panel?'通过当前对话交给协调者。':'留言进入看板收件箱。若无人待命，请在主会话发 /swarm status。'
 }
-function sendToChat(text){
+async function sendToChat(text,guard){
+ if(guard){
+  const {id,round,closed}=data
+  const r=await rpc('tools/call',{name:'swarm_refresh',arguments:{}})
+  const view=r?._meta?.view
+  if(!view||view.id!==id||view.closed!==closed||view.round!==round||r._meta.member||
+     !sameDraft(guard.key,guard.rev)||!canAct()||
+     (guard.to&&guard.to!=='all'&&!view.members.some(m=>m.id===guard.to&&m.state!=='stop')))
+    throw Error('看板或收件人已变化，请核对后重试。')
+ }
+
  return rpc('ui/message',{role:'user',content:[{type:'text',text}],_meta:{'openai/message':{target:'active',send:true}}})
 }
 $('send').onclick=async()=>{
- const text=$('draft').value.trim(),to=$('to').value,boardAtSend=data.id
- if(!text||!data.id||data.closed||switching||historical()||memberView)return
+ const text=$('draft').value.trim(),to=$('to').value,key=draftKey,rev=draftRevision
+ if(!text||!data.id||data.closed||!to||busy||!canAct()||(to!=='all'&&!data.members.some(m=>m.id===to&&m.state!=='stop')))return
+ busy=true
  $('send').disabled=true
  try{
-  if(panel)await sendToChat('/swarm @'+to+' '+text)
+  if(panel)await sendToChat(skill+' @'+to+' '+text,{key,rev,to})
   else{
-   const r=await fetch('note',{method:'POST',headers:{'Content-Type':'application/json','X-Swarm-Note':'1'},body:JSON.stringify({text,to})})
+   const r=await fetch('note',{method:'POST',headers:{'Content-Type':'application/json','X-Swarm-Note':'1'},body:JSON.stringify({text,to,round:data.round})})
    if(!r.ok)throw Error((await r.json()).error||'留言失败')
   }
-  if(data.id!==boardAtSend)return
+  if(!sameDraft(key,rev))return
   if($('draft').value.trim()===text)$('draft').value='';notice(panel?'已请求发送至当前会话。':'已写入看板，等待成员确认。')
  }catch(e){notice('未能确认发送，请核对看板。'+e.message)}
- finally{$('send').disabled=false}
+ finally{busy=false;$('send').disabled=!$('to').value}
 }
-$('draft').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$(data.closed?'resume':'send').click()}
+$('draft').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&$('draft').value.trim())$(data.closed?'resume':'send').click()}
 function action(button,text){
  $(button).onclick=async()=>{
-  if(switching||historical()||memberView)return
+  if(!canAct()||button==='resume'&&!data.closed)return
   $(button).disabled=true
-  const boardAtSend=data.id
+  const key=draftKey,rev=draftRevision
   const payload=button==='resume'?(text+' '+$('draft').value.trim()).trim():text
-  try{await sendToChat(payload);if(boardAtSend!==data.id)return;if(button==='resume'&&payload===(''+text+' '+$('draft').value.trim()).trim())$('draft').value='';notice('请求已提交，请在当前会话查看进度。')}
-  catch{notice('无法向当前对话投递，请在原对话发送 '+text)}
+  try{
+   await sendToChat(payload,button==='resume'?{key,rev}:null)
+   if(!sameDraft(key,rev))return
+   if(button==='resume')$('draft').value=''
+   notice('请求已提交，请在当前会话查看进度。')
+  }catch{notice('未能确认投递。请在原对话选择 Swarm 技能，核对后使用 '+text)}
   finally{setTimeout(()=>$(button).disabled=false,2500)}
  }
 }
-action('status','/swarm status')
+action('status',skill+' status')
 $('history').onclick=async()=>{
  if(!index.length){
-  try{await sendToChat('/swarm history')}catch{notice('请在原会话中使用 /swarm history')}
+  try{await sendToChat(skill+' history')}catch{notice('请在原会话中使用 /swarm history')}
   return
  }
  $('archive').hidden=!$('archive').hidden
@@ -429,8 +467,8 @@ async function selectBoard(id,manual=true){
 }
 $('choices').onchange=()=>selectBoard($('choices').value)
 $('backLive').onclick=()=>selectBoard(index[0].id,false)
-action('resume','/swarm resume')
-action('refresh','/swarm board')
+action('resume',skill+' resume')
+action('refresh',skill+' board')
 setInterval(warning,30000)
 let rpcId=0,origin=null,ready=false
 const waiting=new Map()
@@ -471,7 +509,7 @@ async function connectPanel(){
   else if(m.method==='ui/resource-teardown'){ready=false;outgoing({id:m.id,result:{}})}
  })
  try{
-  await rpc('ui/initialize',{appInfo:{name:'swarm-panel',version:'1.3.0'},appCapabilities:{},protocolVersion:'2026-01-26'})
+  await rpc('ui/initialize',{appInfo:{name:'swarm-panel',version:boot.version},appCapabilities:{},protocolVersion:'2026-01-26'})
   outgoing({method:'ui/notifications/initialized',params:{}})
   ready=true
  }catch{state('不支持面板',true);notice('请在原对话发送 /swarm board web，使用内置浏览器。');return}
@@ -506,15 +544,21 @@ async function connectPanel(){
 if(panel)connectPanel()
 else if(boot){data=boot;receive()}
 else{
- stream=new EventSource('events')
- stream.addEventListener('sync',e=>{data=JSON.parse(e.data);receive()})
- stream.addEventListener('post',e=>{
-  const {member,item,closed}=JSON.parse(e.data)
-  if(item.seq<=data.events.length)return
-  const i=data.members.findIndex(m=>m.id===member.id)
-  if(i<0)data.members.push(member);else data.members[i]=member
-  data.events.push(item);data.last=item.at;data.closed=closed;receive()
- })
- stream.onerror=()=>{if(!data.closed)state('连接中断 · 重试中',true)}
+ function connectWeb(){
+  stream?.close()
+  stream=new EventSource('events')
+  stream.addEventListener('sync',e=>{data=JSON.parse(e.data);receive()})
+  stream.addEventListener('delta',e=>{
+   const d=JSON.parse(e.data)
+   if(d.after!==data.events.length||d.events.some((item,i)=>item.seq!==d.after+i+1)){
+    state('重新同步中',true);connectWeb();return
+   }
+   data.events.push(...d.events)
+   Object.assign(data,{members:d.members,round:d.round,last:d.last,closed:d.closed})
+   receive()
+  })
+  stream.onerror=()=>{if(!data.closed)state('连接中断 · 重试中',true)}
+ }
+ connectWeb()
 }
 </script></body></html>

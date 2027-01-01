@@ -1,6 +1,6 @@
 {
   "name": "swarm-panel",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "原生会话的 Swarm 看板、成员与通信回放。",
   "author": {
     "name": "Codex Swarm contributors"

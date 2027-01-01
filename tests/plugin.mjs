@@ -29,6 +29,7 @@ for (const args of [server.args, server.args.map(arg => arg.replace('${PLUGIN_RO
   const [init, tools, ui] = result.stdout.trim().split('\n').map(line => JSON.parse(line).result)
   assert.equal(init.serverInfo.version, manifest.version)
   assert.ok(tools.tools.some(tool => tool.name === 'swarm_panel'))
-  assert.ok(ui.contents[0].text.includes('{"panel":true}'))
+  const boot=JSON.parse(ui.contents[0].text.match(/const boot=(\{.*\})/)[1])
+  assert.deepEqual(boot,{panel:true,version:manifest.version,skill:'$swarm-panel:swarm'})
 }
 console.log('PASS marketplace, bundled skill, MCP launch from unrelated cwd, panel resource')

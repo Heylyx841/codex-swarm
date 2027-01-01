@@ -47,15 +47,28 @@ function serve(id,previous){
     try{save({pid:process.pid,title,closed,round,last,members:[...members.values()],inbox:pending(),received:[...received]},events)}
     catch(e){halt();throw e}
   }
-  const snapshot=()=>({id,title,closed,round,last,members:[...members.values()].map(m=>({...m,pending:inbox.get(m.id)?.length||0})),events})
-  const summary=()=>({id,title,round,url:origin+view,closed,clients:subscribers.size,displayed:ack,seenAt,latest:events.length,members:[...members.values()],
+  const roster=()=>[...members.values()].map(m=>({...m,pending:inbox.get(m.id)?.length||0}))
+  const snapshot=()=>({id,title,closed,round,last,members:roster(),events})
+  const summary=()=>({id,title,round,handle:id+'@'+round,url:origin+view,closed,clients:subscribers.size,displayed:ack,seenAt,latest:events.length,members:[...members.values()],
     pending:pending().map(([id,seq])=>({id,seq})),stalled:!closed&&Date.now()-last>180000&&[...members.values()].some(m=>m.id!=='root'&&!terminal(m.state))})
   const writeSSE=(r,chunk)=>{
     if(r.destroyed||r.writableEnded){subscribers.delete(r);return}
-    try{r.write(chunk)}catch{subscribers.delete(r)}
+    // Never queue unbounded snapshots behind a slow reader. EventSource reconnects.
+    if(r.writableNeedDrain||r.writableLength>1024*1024){subscribers.delete(r);r.destroy();return}
+    try{r.write(chunk)}catch{subscribers.delete(r);r.destroy()}
   }
   const stream=(r,type,body)=>writeSSE(r,'event: '+type+'\ndata: '+JSON.stringify(body)+'\n\n')
-  const sync=()=>{persist();for(const r of [...subscribers])stream(r,'sync',snapshot())}
+  let sent=events.length,batching=false
+  function sync(){
+    if(batching)return
+    persist()
+    if(subscribers.size){
+      const delta={after:sent,round,last,closed,members:roster(),events:events.slice(sent)}
+      const chunk='event: delta\ndata: '+JSON.stringify(delta)+'\n\n'
+      for(const r of subscribers)writeSSE(r,chunk)
+    }
+    sent=events.length
+  }
   const assertBound=(id,thread)=>{
     const m=members.get(id)
     assert(m?.thread&&thread===m.thread,'仅对应的原生成员会话可接收或确认')
@@ -104,15 +117,14 @@ function serve(id,previous){
     if(newer().length)return build('event')
     return suspend(id,ms,res,'watch',build)
   }
-  function record(from,to,state,text,actor=from,notify=false,roundStart=false) {
+  function record(from,to,state,text,actor=from,notify=false,extra={}) {
     last=Date.now()
     const member=members.get(actor)
     if(state!=='say') member.state=state
-    const item={seq:events.length+1,at:last,from,to,state,text,actor}
+    const item={seq:events.length+1,at:last,round,from,to,state,text,actor,...extra}
     events.push(item)
     // Only the native host can distinguish a running turn from an idle agent.
     const dispatch=[]
-    let woke=false
     if(notify){
       for(const m of members.values()){
         if(m.id===from||m.state==='stop'||(to!=='all'&&to!==m.id))continue
@@ -121,45 +133,57 @@ function serve(id,previous){
         const entry=sleepers.get(m.id)
         dispatch.push({target:'/root'+(m.id==='root'?'':'/'+m.id),
           delivery:entry?'wait':!m.thread?'queued':m.id==='root'?'send_message':'check_status'})
-        if(entry){entry.finish('message',true);woke=true}
+        if(entry){entry.finish('message',true)}
       }
     }
     if(state==='stop'){
+      if(inbox.get(actor)?.length)item.cancelled=inbox.get(actor).map(e=>e.seq)
       inbox.delete(actor)
       const entry=sleepers.get(actor)
-      if(entry){entry.finish('stop',true);woke=true}
+      if(entry){entry.finish('stop',true)}
     }
-    let woken=[], unacked=[]
+    let woken=[]
     if(closed){
       woken=[...sleepers.keys()]
-      for(const entry of [...sleepers.values()]){entry.finish('closed',true);woke=true}
-      unacked=[...inbox].filter(([,q])=>q.length).map(([id,q])=>({id,seq:q.map(e=>e.seq)}))
+      for(const entry of [...sleepers.values()]){entry.finish('closed',true)}
       inbox.clear()
-    }else{
+    }else if(!batching){
       for(const [sid,entry] of [...sleepers]){
         if(entry.watch&&sid!==from&&members.get(sid)?.state!=='stop'){
-          entry.finish('event',true);woke=true
+          entry.finish('event',true)
         }
       }
     }
-    if(closed||woke||notify||state==='stop'||roundStart)sync()
-    else {persist();for(const r of [...subscribers]) stream(r,'post',{item,member,closed})}
-    return {seq:item.seq,clients:subscribers.size,...(dispatch.length?{dispatch}:{}),...(woken.length?{woken}:{}),...(unacked.length?{unacked}:{})}
+    sync()
+    return {seq:item.seq,clients:subscribers.size,...(dispatch.length?{dispatch}:{}),...(woken.length?{woken}:{}),...(item.cancelled?{cancelled:item.cancelled}:{})}
   }
   function command([action,...values],res) {
     access=Date.now()
     const caller=values.pop()
-    if(['assign','report','close','shutdown','continue','bind','profile'].includes(action)||(['signal','post'].includes(action)&&values[0]==='root'))
+    assert(/^[a-z]+(?:@[1-9]\d*)?$/.test(action),'无效的操作或轮次')
+    const [verb,expected='1']=action.split('@')
+    action=verb
+    if(!['show','read','snapshot'].includes(action))
+      assert(expected===String(round),'轮次已变更，请核实原任务并使用对应的 看板ID@轮次')
+    if(['assign','report','close','shutdown','continue','bind','profile','dismiss'].includes(action)||(['signal','post'].includes(action)&&values[0]==='root'))
       assert(caller===root,'仅限主会话')
     if(['post','signal'].includes(action)&&values[0]!=='root')assertBound(values[0],caller)
     if(action==='continue'){
       assert(closed,'当前轮仍在进行')
       assert(store.history(root)[0]?.id===boardId,'历史轮仅供回看')
-      assert(values.length===1&&clean(values[0]),'请提供后续任务')
+      assert(values.length<=2&&clean(values[0]),'请提供后续任务')
+      const redo=new Set(values[1]?.split(',')||[])
+      for(const name of redo)assert(name!=='root'&&members.has(name)&&members.get(name).state!=='stop','返工成员不可用')
+      for(const m of members.values())if(m.thread)store.checkBinding(m.thread,boardId)
+      // Members are inserted in dependency order. Reopen all affected descendants.
+      for(const m of members.values())if(m.state!=='stop'&&m.deps.some(d=>redo.has(d)))redo.add(m.id)
       assert(events.length<4950,'请新建看板')
       closed=false;round++;members.get('root').state='run'
-      for(const m of members.values())if(m.id!=='root'&&m.state!=='stop')m.verify=true
-      return record('root','all','say','第 '+round+' 轮 · '+values[0],'root',false,true)
+      for(const m of members.values())if(m.id!=='root'&&m.state!=='stop'){
+        m.verify=true
+        if(redo.has(m.id)){m.state='wait';delete m.reported}
+      }
+      return {...record('root','all','say','第 '+round+' 轮 · '+values[0],'root',false,{redo:[...redo]}),round,handle:boardId+'@'+round}
     }
     if(action==='bind'||action==='profile'){
       assert(values.length===(action==='bind'?4:3),'绑定参数数目不符')
@@ -169,6 +193,7 @@ function serve(id,previous){
       assert(validLabel(effort)&&(!m.effort||m.effort===effort)&&(!m.role||m.role===role),'角色或档位不匹配')
       if(action==='bind'){
         assert(threadOK(tid)&&tid===tid.toLowerCase()&&(!m.thread||m.thread===tid)&&![...members.values()].some(x=>x.id!==name&&x.thread===tid),'线程冲突')
+        store.checkBinding(tid,boardId)
         m.thread=tid
       }
       m.role=role;m.effort=effort;m.profile=role+' · '+effort
@@ -201,17 +226,33 @@ function serve(id,previous){
     if(action==='group'){
       assert(caller===root&&values.length===2&&clean(values[1]),'仅主会话可群发')
       const names=[...new Set(values[0].split(','))]
-      assert(names.length>0&&names.every(n=>n!=='root'&&members.has(n)&&members.get(n).state!=='stop')&&events.length+names.length<5000,'目标无效或消息已满')
-      return names.map(n=>record('root',n,'say',values[1],'root',true))
+      assert(names.length>0&&names.every(n=>n!=='root'&&members.has(n)&&members.get(n).state!=='stop')&&events.length+names.length<=5000,'目标无效或消息已满')
+      batching=true
+      let replies
+      try{replies=names.map(n=>record('root',n,'say',values[1],'root',true))}
+      finally{batching=false}
+      for(const [sid,entry] of [...sleepers])if(entry.watch&&sid!=='root')entry.finish('event',true)
+      sync()
+      return replies
     }
     if(action==='join'){
       const [id,role,thread]=values,m=members.get(id)
       assert(m&&id!=='root'&&m.state!=='stop'&&validLabel(role),'请先登记成员和有效角色')
       assert(threadOK(thread)&&(!m.thread||m.thread===thread)&&![...members.values()].some(x=>x.id!==id&&x.thread===thread),'会话标识无效、重复或不匹配')
       assert(!m.role||role===m.role,'角色已绑定')
+      store.checkBinding(thread,boardId)
       m.thread=thread;m.role=role;m.profile??=role;delete m.verify;sync()
       const q=inbox.get(id)??[]
       return {id,thread,role,profile:m.profile,...(q.length?{pending:q.map(e=>e.seq),messages:q}:{})}
+    }
+    if(action==='dismiss'){
+      const [name,through,reason]=values,q=inbox.get(name)||[]
+      assert(values.length===3&&name!=='root'&&clean(reason,600)&&/^\d+$/.test(through),'请指定成员、最高待处理序号和作废原因')
+      const end=q.findIndex(e=>e.seq===Number(through))
+      assert(end>=0,'请选择该成员尚未确认的消息')
+      const cancelled=q.slice(0,end+1).map(e=>e.seq)
+      inbox.set(name,q.slice(end+1))
+      return record('root',name,'say','作废未确认消息至 #'+through+' · '+reason,'root',false,{cancelled})
     }
     if(action==='close'){
       assert(values.length===1&&clean(values[0]),'请提供收尾说明');assert(!pending().length,'仍有未确认的定向消息')
@@ -245,8 +286,11 @@ function serve(id,previous){
       assert(![...members.values()].some(m=>m.deps.includes(id)&&['run','review','done'].includes(m.state)),'先暂停受影响的下游任务')
     if(action==='report'){
       assert(id!=='root' && target===id,'代报格式为 report 成员 成员 状态 摘要')
-      return record('root',id,state,text,id)
+      if(state!=='say')member.reported=true
+      return record('root',id,state,text,id,false,{reported:true})
     }
+    assert(round===1||!member.verify,'本轮请先 join 重新接手')
+    if(state!=='say')delete member.reported
     delete member.verify
     return record(id,target,state,text,id,action==='signal'||(target!=='all'&&target!==id&&state==='say'))
   }
@@ -283,7 +327,8 @@ function serve(id,previous){
         let body=''
         req.setEncoding('utf8')
         for await(const piece of req){body+=piece;assert(body.length<=4096,'留言过长')}
-        const {to,text}=JSON.parse(body)
+        const {to,text,round:expected}=JSON.parse(body)
+        assert(expected===round,'轮次已变更，请重新确认留言')
         assert(!closed&&events.length<5000&&clean(text,680),'看板已关闭或留言无效')
         assert(to==='all'||(members.has(to)&&members.get(to).state!=='stop'),'收件人不可用')
         assert(Date.now()-lastNote>=600,'请稍后再发')
@@ -316,6 +361,11 @@ function serve(id,previous){
     clearInterval(timer);server.close()
     setTimeout(()=>server.closeAllConnections(),50).unref()
   }
+  // A failed test suite may exit before its detached fixture receives shutdown.
+  const testOwner=process.env.SWARM_TEST_DIR&&Number(process.env.SWARM_TEST_OWNER)
+  if(Number.isSafeInteger(testOwner)&&testOwner>0)setInterval(()=>{
+    try{process.kill(testOwner,0)}catch(e){if(e.code==='ESRCH')halt()}
+  },1000).unref()
   const timer=setInterval(()=>{
     if(store.endpoint(id)!==channel||(!subscribers.size&&!sleepers.size&&Date.now()-access>(closed?15:120)*60000))return halt()
     for(const r of [...subscribers])writeSSE(r,': heartbeat\n\n')
@@ -427,10 +477,14 @@ async function main([action,key,...args]){
     const r=await connect(id)
     return console.log(JSON.stringify({...r,reused}))
   }
+  assert(/^[a-z]+$/.test(action||''),'无效的操作')
+  const qualified=/^([0-9a-f-]{36}|current)@([1-9]\d*)$/i.exec(key||'')
+  if(qualified)key=qualified[1]
   if(action==='open'||action==='resume'){
     const id=store.resolve(caller,key==='current'?null:key)
     if(action==='resume')assertResumable(id,caller)
     const board=await connect(id)
+    if(qualified)assert(String(board.round)===qualified[2],'轮次已变更')
     if(action==='resume')board.resumePlan=resumePlan(board,caller)
     return console.log(JSON.stringify(board))
   }
@@ -455,7 +509,7 @@ async function main([action,key,...args]){
     assert(args.length===(action==='watch'?3:2),usage)
     args.push(thread)
   }
-  const {ok,data}=await postControl(Number(match[1]),'/'+match[2],[action,...args,caller||''],timeout)
+  const {ok,data}=await postControl(Number(match[1]),'/'+match[2],[qualified?action+'@'+qualified[2]:action,...args,caller||''],timeout)
   if(!ok)throw Error(data.error||'无效的通道')
   if(action==='snapshot')process.stdout.write(offline(template(),data))
   else console.log(JSON.stringify(data))

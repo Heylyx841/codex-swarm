@@ -70,6 +70,6 @@ try{
  cmd('continue',id,'第二轮')
  assert.throws(()=>store.recovery(root,id,1,'wake',[],'4-104'),/轮次/)
  assert.deepEqual(cmd('recovery',id,'2').steps,[])
- cmd('close',id,'验收')
+ cmd('close',id+'@2','验收')
  console.log('PASS receipts, thread isolation, duplicate/conflict, one of four concurrent claims, disarm, stop, closed, stale round')
-}finally{cmd('shutdown',id)}
+}finally{if(cmd('show',id).closed)cmd('shutdown',cmd('show',id).handle)}

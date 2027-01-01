@@ -29,9 +29,10 @@ function txn(fn,write=true){
  c.exec(write?'BEGIN IMMEDIATE':'BEGIN')
  try{const r=fn();c.exec('COMMIT');return r}catch(e){c.exec('ROLLBACK');throw e}
 }
+export function dataVersion(){return stmt('PRAGMA data_version').get().data_version}
 export function history(thread){
  assert(uuid(thread),'当前环境没有可绑定的 CODEX_THREAD_ID')
- return stmt('SELECT id,created,root, json_extract(state,\'$.title\') title, json_extract(state,\'$.closed\') closed FROM boards JOIN bindings ON board=id WHERE thread=? ORDER BY created DESC, boards.rowid DESC LIMIT 100').all(thread)
+ return stmt('SELECT id,created,root, json_extract(state,\'$.title\') title, json_extract(state,\'$.closed\') closed FROM boards JOIN bindings ON board=id WHERE thread=? ORDER BY closed ASC,boards.rowid DESC LIMIT 100').all(thread)
 }
 export function resolve(thread,id){
  const found=id?stmt('SELECT id,root FROM boards JOIN bindings ON board=id WHERE thread=? AND id=?').get(thread,id):history(thread)[0]
@@ -70,20 +71,30 @@ export function publish(id,previous,endpoint,rev=null){
  return stmt('UPDATE boards SET endpoint=? WHERE id=? AND endpoint IS ?').run(endpoint,id,previous).changes===1
 }
 export function endpoint(id){return stmt('SELECT endpoint FROM boards WHERE id=?').get(id)?.endpoint}
+// rowid is the database insertion order. Wall clocks can go backwards.
+export function checkBinding(thread,id){
+ const other=stmt("SELECT 1 FROM bindings JOIN boards ON board=id WHERE thread=? AND board<>? AND json_extract(state,'$.closed')=0 LIMIT 1").get(thread,id)
+ assert(!other,'该线程已绑定其他活动看板')
+}
 export function writer(id,channel,rev,offset){
+ const bound=new Set()
+ let wasClosed=true
  return (state,events)=>{
   txn(()=>{
    // Recheck ownership under the same transaction as reopening a closed round.
    if(!state.closed){
-    const current=stmt('SELECT id FROM boards WHERE root=(SELECT root FROM boards WHERE id=?) ORDER BY created DESC,rowid DESC LIMIT 1').get(id)
+    const current=stmt('SELECT id FROM boards WHERE root=(SELECT root FROM boards WHERE id=?) ORDER BY rowid DESC LIMIT 1').get(id)
     assert(current?.id===id,'已有新看板，历史轮仅供回看')
+    for(const m of state.members)if(m.thread&&(wasClosed||!bound.has(m.thread)))checkBinding(m.thread,id)
    }
    const ok=stmt('UPDATE boards SET state=?,rev=rev+1 WHERE id=? AND endpoint=? AND rev=?').run(JSON.stringify(state),id,channel,rev)
    assert(ok.changes===1,'服务已被替换，请重新打开')
    const add=stmt('INSERT INTO posts VALUES(?,?,?)')
    for(let i=offset;i<events.length;i++)add.run(id,i+1,JSON.stringify(events[i]))
-   for(const m of state.members)if(m.thread)stmt('INSERT OR IGNORE INTO bindings VALUES(?,?)').run(m.thread,id)
+   for(const m of state.members)if(m.thread&&!bound.has(m.thread))stmt('INSERT OR IGNORE INTO bindings VALUES(?,?)').run(m.thread,id)
   })
+  for(const m of state.members)if(m.thread)bound.add(m.thread)
+  wasClosed=state.closed
   rev++;offset=events.length
  }
 }
@@ -99,8 +110,8 @@ export function panelBinding(session,id){
 export function recovery(caller,id,round,action,args=[],backend=null){
  assert(uuid(caller)&&uuid(id)&&Number.isSafeInteger(round)&&round>0,'请指定原看板 ID 和轮次')
  return txn(()=>{
-  const latest=history(caller)[0]
-  assert(latest?.id===id,'历史或未绑定看板')
+  const latest=stmt('SELECT id FROM boards JOIN bindings ON board=id WHERE thread=? AND id=?').get(caller,id)
+  assert(latest&&stmt('SELECT id FROM boards WHERE root=(SELECT root FROM boards WHERE id=?) ORDER BY rowid DESC LIMIT 1').get(id)?.id===id,'历史或未绑定看板')
   const {root,state}=stmt('SELECT root,state FROM boards WHERE id=?').get(id)
   const b=JSON.parse(state)
   assert((b.round||1)===round,'轮次已变更')
@@ -153,14 +164,23 @@ export function recovery(caller,id,round,action,args=[],backend=null){
   return {...summary,claimed,confirmed:false,resume:true,retry,steps}
  })
 }
+function alive(pid){
+ if(!pid)return false
+ try{process.kill(pid,0);return true}catch(e){return e.code!=='ESRCH'}
+}
+export function unchanged(id,after,revision){
+ if(!Number.isSafeInteger(revision))return
+ const row=stmt("SELECT endpoint IS NOT NULL AS connected,json_extract(state,'$.pid') pid FROM boards WHERE id=? AND rev=? AND (SELECT COALESCE(MAX(seq),0) FROM posts WHERE board=?)=?").get(id,revision,id,after)
+ if(row)return {online:!!row.connected&&alive(row.pid)}
+}
 export function view(id,after=0){
  const b=read(id,after,128)
- let online=!!b.endpoint&&!!b.state.pid
- if(online)try{process.kill(b.state.pid,0)}catch(e){if(e.code==='ESRCH')online=false}
+ const online=!!b.endpoint&&alive(b.state.pid)
  if(!online)for(const m of b.state.members){
   delete m.sleeping;delete m.waitMode
   if(m.id!=='root'&&!['done','stop'].includes(m.state))m.verify=true
  }
  const {title,members,closed,last,round=1,inbox=[]}=b.state
- return {id,title,closed,round,last,rev:b.rev,members:members.map(m=>({...m,pending:inbox.find(([name])=>name===m.id)?.[1].length||0})),events:b.events,after:b.after,total:b.total,online}
+ const counts=new Map(inbox.map(([name,q])=>[name,q.length]))
+ return {id,title,closed,round,last,rev:b.rev,members:members.map(m=>({...m,pending:counts.get(m.id)||0})),events:b.events,after:b.after,total:b.total,online}
 }
